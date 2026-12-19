@@ -1451,6 +1451,17 @@ def _current_session_platform_hint() -> str:
         return ""
 
 
+def _compact_skill_index(platform: str | None) -> bool:
+    """Opt in globally or on specific surfaces without hiding any skills."""
+    try:
+        from hermes_cli.config import load_config
+        skills = load_config().get("skills")
+    except Exception:
+        return False
+    value = skills.get("compact_index") if isinstance(skills, dict) else None
+    return value is True or (isinstance(value, list) and bool(platform) and platform in value)
+
+
 def build_skills_system_prompt(
     available_tools: "set[str] | None" = None,
     available_toolsets: "set[str] | None" = None,
@@ -1486,13 +1497,14 @@ def build_skills_system_prompt(
     # Include the resolved platform so per-platform disabled-skill lists
     # produce distinct cache entries (gateway serves multiple platforms).
     _platform_hint = _current_session_platform_hint()
+    compact = _compact_skill_index(_platform_hint)
     disabled = get_disabled_skill_names(_platform_hint or None)
     cache_key = (
         str(skills_dir),
         tuple(str(d) for d in external_dirs),
         tuple(sorted(str(t) for t in (available_tools or set()))),
         tuple(sorted(str(ts) for ts in (available_toolsets or set()))),
-        _platform_hint,
+        _platform_hint, compact,
         tuple(sorted(disabled)),
         tuple(sorted(compact_categories or ())),
     )
@@ -1652,6 +1664,16 @@ def build_skills_system_prompt(
 
     if not skills_by_category:
         result = ""
+    elif compact:
+        index_lines = [
+            f"  {category}: {', '.join(sorted({name for name, _ in entries}))}"
+            for category, entries in sorted(skills_by_category.items())
+        ]
+        result = (
+            "## Skills\nLoad directly relevant skills with skill_view(name) and follow their instructions. "
+            "Reuse visible instructions; reload missing or changed ones. Read linked files only as needed.\n"
+            "<available_skills>\n" + "\n".join(index_lines) + "\n</available_skills>"
+        )
     else:
         index_lines = []
         for category in sorted(skills_by_category.keys()):
